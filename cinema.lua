@@ -182,6 +182,7 @@ end
 
 function Cinema.new(api, fault)
     local root, background, iconProbe, playing, updating, soundClient, soundTried
+    local foreground=false
     local controls = GoldControls.new(api)
     local controlWindow,controlTab
     local previewVariants = {}
@@ -523,6 +524,7 @@ function Cinema.new(api, fault)
         end
         if root and not call(api.Interface,"Free",root) then return false end
         root,background,iconProbe,images=nil,nil,nil,{}
+        foreground=false
         rootLayout={}
         return stopped and controlsStopped
     end
@@ -621,6 +623,9 @@ function Cinema.new(api, fault)
             local ok, widget=call(api.Interface,"CreateEmptyWindow","mazrim_regrade_scene","UIParent")
             if not ok or not widget then return false end
             root=widget
+            -- The completed local layer test covered the native-shaped toast
+            -- on system, including when its message was raised after this root.
+            foreground=call(root,"SetUILayer","system")
             call(root,"Show",false)
             if not passive(root) then self.stop(); return false end
             local made, bg=call(root,"CreateColorDrawable",BLACK[1],BLACK[2],BLACK[3],1,"background")
@@ -754,6 +759,15 @@ function Cinema.new(api, fault)
     function self.canPreview()
         return not playing or playing.preview==true
             or playing.liveVoyage==true and (playing.frame.phase=="docked" or playing.ended==true)
+    end
+
+    function self.spoilersBlocked()
+        local r=playing
+        return r~=nil and not r.preview and not(r.liveVoyage and(r.frame.phase=="docked"or r.ended==true))
+    end
+
+    function self.spoilerStatus()
+        return{active=self.spoilersBlocked(),foreground=foreground,kind="existing_scene"}
     end
 
     function self.scenePickerState()

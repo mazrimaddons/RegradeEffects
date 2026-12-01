@@ -282,7 +282,8 @@ function Effects.new(api, raiseControls, fault)
     local function create()
         local ok, root = call(interface, "CreateEmptyWindow", "mazrim_regrade_overlay", "UIParent")
         if not ok or not root then return false end
-        view = {root = root, widgets = {}, cards = {}, sparks = {}}
+        local foreground=call(root,"SetUILayer","system")
+        view = {root = root, widgets = {}, cards = {}, sparks = {},foreground=foreground}
         if not show(root, false) or not passive(root) then return false end
         view.border = newBox(root, "background")
         view.surface = newBox(root, "background")
@@ -554,6 +555,7 @@ function Effects.new(api, raiseControls, fault)
             local ok, alarm = call(interface, "CreateEmptyWindow", "mazrim_regrade_alarm_cover", "UIParent")
             if not ok or not alarm then return false end
             view.alarm = alarm
+            view.alarmForeground=call(alarm,"SetUILayer","system")
             view.widgets[#view.widgets + 1] = alarm
             if not show(alarm, false) or not passive(alarm)
                 or not call(alarm, "AddAnchor", "TOP", "UIParent", 0, 64)
@@ -655,7 +657,9 @@ function Effects.new(api, raiseControls, fault)
         local r = newRound(time, true, press.window)
         r.tab, r.itemType, r.grade = press.tab, press.itemType, press.grade
         r.chance = chanceValue(press.chance)
-        return start(r, time)
+        local started=start(r, time)
+        if started and not coverAlarm()then fault("Could not cover the game’s regrade result banner.")end
+        return started
     end
 
     local function finish(result, caseOpening, window, itemType, grade, verifiedChance, preview)
@@ -700,6 +704,16 @@ function Effects.new(api, raiseControls, fault)
 
     function self.isActive()
         return round ~= nil
+    end
+
+    function self.spoilersBlocked()
+        local r=round
+        return r~=nil and r.caseOpening==true and not r.preview and(not r.revealed or r.bannerAt~=nil)
+    end
+
+    function self.spoilerStatus()
+        return{active=self.spoilersBlocked(),foreground=view~=nil and view.foreground==true
+            and view.alarmForeground==true,kind="existing_alarm"}
     end
 
     function self.canPreview()

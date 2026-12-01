@@ -238,7 +238,20 @@ local function clock(api)
     if type(value) == "number" and value >= 0 and value < math.huge then return value end
 end
 
+
+-- Optional local recorder. An absent logger never changes addon behaviour.
+local function newDiagnostics(api)
+    local ok, D=pcall(require,"mazrim_regrade_effects/diagnostics")
+    if ok and type(D)=="table" and type(D.new)=="function" then
+        local made, value=pcall(D.new,api,"mazrim_regrade_effects","0.5.22")
+        if made and type(value)=="table" then return value end
+    end
+    local function noop()end
+    return {emit=noop,changed=noop,rate=noop,reset=noop,actor=noop}
+end
+
 function Regrade.definition(api)
+    local diag=newDiagnostics(api)
     local profiles = {}
     return {
         contract = 2,
@@ -257,6 +270,7 @@ function Regrade.definition(api)
             local reported, view, ownerKey, pending, shipQuote, picker
             local function fault(message)
                 if alive and not reported then
+                    diag:emit("scene.failed",{reason="effect_or_control_failure"})
                     reported = true
                     ctx.summary(message)
                 end
@@ -292,6 +306,7 @@ function Regrade.definition(api)
                 return scroll
             end
             local function playPreview(scene, example, pace)
+                diag:emit("preview.request",{kind=scene,action=example or "random",phase=pace})
                 local code=previewCodes[example or (scene=="voyage" and "success" or "great")]
                 if not code then return false,"Choose a preview outcome." end
                 if waitingForResult() or not effects.canPreview() or not cinema.canPreview() then
@@ -318,6 +333,7 @@ function Regrade.definition(api)
                     shown,why=cinema.preview(scene,pace,press,sample)
                     if shown then effects.hide() end
                 end
+                diag:emit("preview.result",{kind=scene,success=shown==true})
                 if shown then picker.hide() end
                 return shown,why
             end
@@ -375,6 +391,7 @@ function Regrade.definition(api)
                     return false,"Choose a scene when the regrade is ready."
                 end
                 local saved = model().setScene(id)
+                diag:emit("scene.selected",{kind=id,success=saved==true})
                 local enabled, why = ctx.enableCaseOpening()
                 if view then pcall(view.refresh) end
                 if not enabled then return false,why end
@@ -404,6 +421,7 @@ function Regrade.definition(api)
                     if not pickerReady() then return false end
                     local profile = model()
                     local saved = profile.setPace(id)
+                    diag:emit("speed.selected",{kind=id,success=saved==true})
                     effects.configure(profile.studio)
                     if view then pcall(view.refresh) end
                     return saved,"Speed applied until reload. Could not save."
@@ -417,6 +435,7 @@ function Regrade.definition(api)
                 end,
             })
             local function cleanup()
+                diag:emit("listener.stopping",{})
                 alive = false
                 local pickerStopped = picker.stop()
                 local plannerStopped = not view or view.stop()
@@ -458,10 +477,12 @@ function Regrade.definition(api)
                             pending = pressed
                             pending.route,pending.pace=route,settings.pace
                             pending.scene=resolveScene(route,pressed.at)
+                            diag:emit("regrade.pressed",{kind=pending.scene or "none",phase=pending.pace,action=route})
                             captureMaterials(api,pending.scene,pressed,scroll)
                             if pending.scene and pending.scene~="ember" then
                                 effects.hide()
                                 local rendered, started=pcall(cinema.begin,pending.scene,pending.pace,pressed)
+                                diag:emit("scene.begin",{kind=pending.scene,success=rendered and started==true})
                                 if rendered and started then return end
                             end
                             cinema.hide()
@@ -479,7 +500,8 @@ function Regrade.definition(api)
                     end
                     if event ~= RESULT_EVENT then return end
                     local outcome = type(first) == "number" and outcomes[first]
-                    if not outcome then return end
+                    if not outcome then diag:emit("regrade.unknown",{reason="unmapped_result"});return end
+                    diag:emit("regrade.result",{index=first,success=outcome.succeeded==true,active=outcome.great==true})
                     pcall(picker.hide)
                     local settings = caseOpening and model().studio
                     local itemType = caseOpening and linkItemType(itemLink) or nil
@@ -539,11 +561,13 @@ function Regrade.definition(api)
                         press.window,press.tab,press.chance=window,tab,verifiedChance
                         if scene=="voyage" and tab then press.button,press.cancel=tab.leftButton,tab.rightButton end
                         local rendered,shown=pcall(cinema.finish,scene,pace,result,press)
+                        diag:emit("scene.reveal",{kind=scene,phase=pace,success=rendered and shown==true,selected=same==true})
                         if rendered and shown then return end
                     end
                     cinema.hide()
                     local ok, displayed = pcall(effects.finish, result, caseOpening and route~="random", window,
                         itemType, oldGrade, verifiedChance)
+                    diag:emit("scene.reveal",{kind="ember",success=ok and displayed==true,selected=same==true})
                     if not ok or not displayed then
                         effects.hide()
                         fault("Could not draw the regrade effect.")
@@ -559,19 +583,30 @@ function Regrade.definition(api)
                 return false
             end
             alive = true
+            diag:emit("listener.ready",{ready=true})
             local elapsedSincePoll=150
             local function updateWindow(_,elapsed)
                 if not alive or listener~=widget or type(elapsed)~="number" or not (elapsed>0) then return end
                 elapsedSincePoll=elapsedSincePoll+elapsed
                 if elapsedSincePoll<150 then return end
                 elapsedSincePoll=0
-                if not pcall(syncWindow) then pcall(picker.hide) end
+                if not pcall(syncWindow) then diag:rate("controls.failed",{reason="window_sync_exception"},1000);pcall(picker.hide) end
+                local checked,cover=pcall(function()
+                    return cinema.spoilersBlocked()and cinema.spoilerStatus()or effects.spoilerStatus()
+                end)
+                if checked and type(cover)=="table"then
+                    local coverKey=tostring(cover.active).."/"..tostring(cover.foreground).."/"..cover.kind
+                    diag:changed("spoiler_cover",coverKey,"spoiler.cover",{active=cover.active,success=cover.foreground,kind=cover.kind})
+                else
+                    diag:changed("spoiler_cover","cached_helper","spoiler.cover",{reason="cached_helper",success=false})
+                end
             end
             if not call(widget,"SetHandler","OnUpdate",updateWindow) then fault("Could not attach regrade window controls.") end
             function ctx.setCaseOpening(enabled)
                 if not alive then return false end
                 if caseOpening == enabled then return true end
                 caseOpening = enabled
+                diag:emit("case.toggled",{enabled=enabled==true})
                 if enabled then
                     if not pointerRegistered then pointerRegistered = call(widget,"RegisterEvent",POINTER_EVENT) end
                     if not pointerRegistered then fault("This client starts the reel when the regrade result arrives.") end

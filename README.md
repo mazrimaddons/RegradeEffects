@@ -1,5 +1,7 @@
 # Mazrim Regrade Effects
 
+Version 0.5.22 improves the layering of scene artwork, the compact reel, the result cover, and the gold control faces. The compact result cover starts when Enchant is pressed. Basic CS Skins keeps its compact background; an acquired-item icon flying outside its opaque windows may still appear. Native acquisition notification coverage has not yet been confirmed in a real acquisition test. Fully restart the game after updating so its cached helper modules reload.
+
 - Pick a regrade scene and speed from **Regrade Effects** beside the game's Regrade window.
 - New profiles use **Random scene** at **Cinematic** speed. Random rolls one of the six regular cinematics for each attempt.
 - Click **Test** beside any scene to choose an outcome or play a random preview at that speed.

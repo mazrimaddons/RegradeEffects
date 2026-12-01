@@ -109,6 +109,8 @@ function Controls.new(api)
         local ok, widget=call(interface,"CreateEmptyWindow","mazrim_regrade_controls","UIParent")
         if not ok or not widget then return false end
         root=widget
+        -- Keep the existing pass-through button faces above the scene artwork.
+        call(root,"SetUILayer","system")
         if not show(false) or not passive(root) or not call(root,"AddAnchor","TOPLEFT","UIParent",0,0) then return false end
         for i=1,2 do
             local made,face=call(root,"CreateImageDrawable",GOLD,"artwork")

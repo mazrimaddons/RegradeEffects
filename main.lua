@@ -5,8 +5,20 @@ local addon = {
     name = "Mazrim Regrade Effects",
     author = "Mazrim",
     desc = "Regrade cinematics and Odds Planner",
-    version = "0.5.20",
+    version = "0.5.22",
 }
+
+
+-- Optional local recorder. An absent logger never changes addon behaviour.
+local function newDiagnostics(api)
+    local ok, D=pcall(require,"mazrim_regrade_effects/diagnostics")
+    if ok and type(D)=="table" and type(D.new)=="function" then
+        local made, value=pcall(D.new,api,"mazrim_regrade_effects",addon.version)
+        if made and type(value)=="table" then return value end
+    end
+    local function noop()end
+    return {emit=noop,changed=noop,rate=noop,reset=noop,actor=noop}
+end
 
 local PREFIX = "mazrim_regrade_settings_"
 local PANEL, BUTTON, ACTIVE = {.10,.075,.058}, {.25,.175,.112}, {.40,.24,.11}
@@ -24,6 +36,7 @@ local function report(api, message)
 end
 
 local function stopEffects(run)
+    if run.diag then run.diag:emit("effects.stopping",{})end
     run.active = false
     for index = #run.cleanup, 1, -1 do
         local ok, stopped = pcall(run.cleanup[index])
@@ -63,6 +76,7 @@ end
 setSwitch = function(run, key, value)
     local previous = run.flags[key]
     local changed = value ~= previous
+    run.diag:emit("control.changed",{control=key,enabled=value==true})
     if not changed and run.store.data[key] == value then return true end
     run.flags[key] = value
     run.notice = nil
@@ -214,9 +228,11 @@ function addon.OnLoad()
         api = api, store = store, active = false, cleanup = {}, definition = Regrade.definition(api),
         flags = {enabled = store.data.enabled, case_opening = store.data.case_opening},
     }
+    run.diag=newDiagnostics(api);run.diag:emit("addon.loaded",{version=addon.version,enabled=run.flags.enabled,active=run.flags.case_opening})
     state = run
     if not run.flags.enabled or startEffects(run) then return true end
     if not run.context then state = nil end
+    run.diag:emit("addon.failed",{reason="effects_start"})
     report(api, "Could not start regrade effects.")
     return false
 end
@@ -224,12 +240,14 @@ end
 function addon.OnSettingToggle()
     local run = state
     if not run then return false end
+    run.diag:emit("settings.opened",{})
     if run.panel and not run.panel.status and not disposePanel(run) then return false end
     if not run.panel then
         local panel = {widgets = {}}
         run.panel = panel
         local ok = pcall(createPanel, run, panel)
         if not ok then
+            run.diag:emit("settings.failed",{reason="panel_setup"})
             disposePanel(run)
             report(run.api, "Could not open Regrade Effects settings.")
             return false
@@ -247,6 +265,7 @@ function addon.OnUnload()
     local stopped = stopEffects(state)
     local disposed = disposePanel(state)
     if not stopped or not disposed then return false end
+    state.diag:emit("addon.stopped",{success=true})
     state = nil
     return true
 end
